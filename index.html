@@ -132,21 +132,27 @@
         <button class="btn btn-sm" onclick="showEditChampModal()">Editar config.</button>
         <button class="btn btn-sm" onclick="showDatesModal()">Fechas</button>
         <button class="btn btn-sm" onclick="showPilotsModal()">Participantes</button>
-        <button class="btn btn-sm" onclick="showAdjustmentsModal()">Ajustes de puntos</button>
+        <button class="btn btn-sm multi-only" onclick="showMultiConfigModal()" style="display:none;border-color:rgba(184,112,0,0.5);color:#B07000;font-weight:600">Configurar formato</button>
+        <button class="btn btn-sm classic-only" onclick="showAdjustmentsModal()">Ajustes de puntos</button>
         <button class="btn btn-sm" id="btn-ms-adjustments" onclick="showMedalAdjustmentsModal()" style="display:none;color:#B07000">Ajustes Medal Series</button>
-        <button class="btn btn-sm btn-accent" onclick="showLoadRaceModal()">Cargar regata</button>
-        <button class="btn btn-sm" onclick="showTeamRaceModal()" style="border-color:rgba(232,160,32,0.5);color:#C8880A">Regata por equipos</button>
-        <button class="btn btn-sm" onclick="showMedalSeriesModal()" style="border-color:rgba(184,112,0,0.5);color:#B07000;font-weight:600">Medal Series</button>
+        <button class="btn btn-sm btn-accent classic-only" onclick="showLoadRaceModal()">Cargar regata</button>
+        <button class="btn btn-sm classic-only" onclick="showTeamRaceModal()" style="border-color:rgba(232,160,32,0.5);color:#C8880A">Regata por equipos</button>
+        <button class="btn btn-sm classic-only" onclick="showMedalSeriesModal()" style="border-color:rgba(184,112,0,0.5);color:#B07000;font-weight:600">Medal Series</button>
         <button class="btn btn-sm btn-danger" onclick="deleteCurrentChampionship()">Eliminar campeonato</button>
       </div>
     </div>
 
     <!-- Tabs -->
-    <div class="tabs">
-      <button class="tab active" onclick="switchTab('results')">Resultados</button>
-      <button class="tab" onclick="switchTab('detail')">Por regata</button>
-      <button class="tab" onclick="switchTab('toa')">TOA</button>
-      <button class="tab" onclick="switchTab('protests')">Audiencias</button>
+    <div class="tabs m-tabs">
+      <button class="tab active classic-only" data-tab="results" onclick="switchTab('results')">Resultados</button>
+      <button class="tab classic-only" data-tab="detail" onclick="switchTab('detail')">Por regata</button>
+      <button class="tab multi-only" data-tab="m-general" onclick="switchTab('m-general')" style="display:none">General</button>
+      <button class="tab multi-only" data-tab="m-fleet" onclick="switchTab('m-fleet')" style="display:none">Flota</button>
+      <button class="tab multi-only" data-tab="m-rr" onclick="switchTab('m-rr')" style="display:none">Round Robin</button>
+      <button class="tab multi-only" data-tab="m-teams" onclick="switchTab('m-teams')" style="display:none">Equipos</button>
+      <button class="tab multi-only" data-tab="m-medal" onclick="switchTab('m-medal')" style="display:none">Medal Race</button>
+      <button class="tab" data-tab="toa" onclick="switchTab('toa')">TOA</button>
+      <button class="tab" data-tab="protests" onclick="switchTab('protests')">Audiencias</button>
     </div>
 
     <!-- Tab: resultados generales -->
@@ -162,6 +168,13 @@
         <div class="loading-state">Cargando...</div>
       </div>
     </div>
+
+    <!-- Tabs multi-modalidad -->
+    <div id="tab-m-general" class="tab-panel"><div id="m-general-container"></div></div>
+    <div id="tab-m-fleet" class="tab-panel"><div id="m-fleet-container"></div></div>
+    <div id="tab-m-rr" class="tab-panel"><div id="m-rr-container"></div></div>
+    <div id="tab-m-teams" class="tab-panel"><div id="m-teams-container"></div></div>
+    <div id="tab-m-medal" class="tab-panel"><div id="m-medal-container"></div></div>
 
     <!-- Tab: TOA -->
     <div id="tab-toa" class="tab-panel">
@@ -235,6 +248,14 @@
     </div>
     <div class="modal-body">
       <div class="field">
+        <label>Tipo de campeonato</label>
+        <select id="cf-format" onchange="onChampFormatChange()">
+          <option value="classic">Clásico (regatas de flota, por equipos y Medal Series)</option>
+          <option value="multi">Multi-modalidad (Flota + Round Robin + Equipos + Medal Race)</option>
+        </select>
+      </div>
+      <div id="cf-multi-info" class="info-box" style="display:none">Las modalidades, los pesos y qué hacer con el que sobra en equipos se eligen después, adentro del campeonato, con el botón "Configurar formato".</div>
+      <div class="field">
         <label>Nombre del campeonato</label>
         <input type="text" id="cf-name" placeholder="Ej: Copa Náutica 2026">
       </div>
@@ -248,7 +269,7 @@
           <input type="date" id="cf-event-date">
         </div>
       </div>
-      <div class="row2">
+      <div class="row2 cf-classic-only">
         <div class="field">
           <label>Cantidad de regatas</label>
           <input type="number" id="cf-races" min="1" max="30" placeholder="10">
@@ -258,7 +279,7 @@
           <input type="number" id="cf-discards" min="0" max="10" placeholder="0" value="0" oninput="updateChampDiscardUI()">
         </div>
       </div>
-      <div class="row2" id="cf-d1-row">
+      <div class="row2 cf-classic-only" id="cf-d1-row">
         <div class="field">
           <label>1er descarte a partir de regata N°</label>
           <input type="number" id="cf-d1" min="1" placeholder="Ej: 5">
@@ -704,12 +725,102 @@
   </div>
 </div>
   
+
+<!-- ===== MODALES MULTI-MODALIDAD ===== -->
+<div id="modal-multi-config" class="modal-overlay" onclick="closeModalOutside(event,'modal-multi-config')">
+  <div class="modal modal-wide">
+    <div class="modal-header">
+      <h2>Configurar formato</h2>
+      <button class="modal-close" onclick="closeModal('modal-multi-config')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="field"><label>Modalidades que se corren (en este orden)</label>
+        <div class="m-check-row">
+          <label><input type="checkbox" id="mc-fleet"> 1 · Flota</label>
+          <label><input type="checkbox" id="mc-rr"> 2 · Round Robin</label>
+          <label><input type="checkbox" id="mc-teams"> 3 · Equipos</label>
+          <label><input type="checkbox" id="mc-medal"> 4 · Medal Race</label>
+        </div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Regatas de flota</label><input type="number" id="mc-fleet-races" min="1" max="10"></div>
+        <div class="field"><label>Clasifican a la medal</label><input type="number" id="mc-medal-size" min="2" max="30"></div>
+      </div>
+      <div class="field"><label>Peso de cada fase en el general</label>
+        <div class="m-weights">
+          <div><span>Flota ×</span><input type="number" id="mc-w-fleet" step="0.5" min="0"></div>
+          <div><span>1v1 ×</span><input type="number" id="mc-w-rr" step="0.5" min="0"></div>
+          <div><span>Equipos ×</span><input type="number" id="mc-w-teams" step="0.5" min="0"></div>
+          <div><span>Medal ×</span><input type="number" id="mc-w-medal" step="0.5" min="0"></div>
+        </div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Tamaño de grupo (round robin)</label><input type="number" id="mc-group-size" min="3" max="6" oninput="mConfigPreview()"></div>
+        <div class="field"><label>Integrantes por equipo</label><input type="number" id="mc-team-size" min="2" max="5" oninput="mConfigPreview()"></div>
+      </div>
+      <div class="row2">
+        <div class="field"><label>Equipos: vueltas</label>
+          <select id="mc-team-legs"><option value="2">Ida y vuelta</option><option value="1">Solo ida</option></select></div>
+        <div class="field"><label>Quién queda suelto</label>
+          <select id="mc-suelto-pick" onchange="mConfigPreview()"><option value="ultimo">El último del ranking pre-equipos</option><option value="manual">Lo elijo yo (sorteo / voluntario)</option></select></div>
+      </div>
+      <div id="mc-suelto-list" style="display:none;background:var(--off-white);border-radius:6px;padding:8px 10px"></div>
+      <div class="field"><label>Cómo suma el suelto</label>
+        <select id="mc-suelto-mode">
+          <option value="prode">Prode: pronostica el ganador de cada regata</option>
+          <option value="prode_marcador">Prode con marcador: ganador + suma del equipo ganador</option>
+          <option value="refuerzo">Refuerzo rotativo: corre reemplazando a un titular que descansa</option>
+          <option value="fijo">Puntos fijos: los define la organización</option>
+        </select>
+      </div>
+      <div id="mc-preview" class="info-box"></div>
+      <button class="btn btn-accent w-full" onclick="saveMultiConfig()">Guardar formato</button>
+    </div>
+  </div>
+</div>
+
+<div id="modal-multi-race" class="modal-overlay" onclick="closeModalOutside(event,'modal-multi-race')">
+  <div class="modal modal-wide">
+    <div class="modal-header">
+      <h2 id="m-race-title">Cargar regata</h2>
+      <button class="modal-close" onclick="closeModal('modal-multi-race')">×</button>
+    </div>
+    <div class="modal-body">
+      <div class="info-box">Elegí quién llegó en cada puesto. Si alguien tiene DNF/DSQ/OCS, los que llegaron detrás suben un lugar.</div>
+      <div class="race-form-header"><span>Pos</span><span>Participante</span><span>Penalización</span></div>
+      <div id="m-race-body"></div>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-accent w-full" onclick="saveMultiRace()">Guardar resultados</button>
+        <button class="btn btn-danger" onclick="clearMultiRace()" style="white-space:nowrap">Borrar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="modal-multi-team-race" class="modal-overlay" onclick="closeModalOutside(event,'modal-multi-team-race')">
+  <div class="modal modal-wide">
+    <div class="modal-header">
+      <h2 id="m-trace-title">Regata por equipos</h2>
+      <button class="modal-close" onclick="closeModal('modal-multi-team-race')">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="m-trace-teams" class="m-trace-teams"></div>
+      <div id="m-trace-suelto"></div>
+      <div style="font-size:12px;color:var(--text-mid)">Orden de llegada (si alguien no terminó, ubicalo último). Podés guardar solo el pronóstico dejando los puestos vacíos.</div>
+      <div id="m-trace-body"></div>
+      <div id="m-trace-preview"></div>
+      <button class="btn btn-accent w-full" onclick="saveMultiTeamRace()">Guardar</button>
+    </div>
+  </div>
+</div>
+
 <!-- Toast -->
 <div id="toast" class="toast"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
 <script src="js/config.js"></script>
 <script src="js/app.js"></script>
+<script src="js/multi.js"></script>
 <script>
   document.addEventListener('DOMContentLoaded', function() {
     var taps = 0, timer;
