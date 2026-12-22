@@ -76,10 +76,9 @@ function showView(name) {
 }
 
 function switchTab(tab) {
-  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
-  document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-  event.target.classList.add('active');
-  document.getElementById('tab-' + tab).classList.add('active');
+  if (isMultiChamp(currentChampData)) { openMultiTab(tab); return; }
+  document.querySelectorAll('#view-champ .tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
+  document.querySelectorAll('#view-champ .tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-' + tab));
   if (tab === 'results') renderResultsTable();
   if (tab === 'detail') renderDetailView();
   if (tab === 'toa') renderToaTab();
@@ -120,7 +119,7 @@ async function loadChampionships() {
       ${c.event_date ? `<div style="font-size:12px;color:var(--accent-dark);font-weight:500;margin-bottom:2px">${new Date(c.event_date+'T00:00:00').toLocaleDateString('es-AR',{day:'2-digit',month:'long',year:'numeric'})}</div>` : ''}
       ${c.description ? `<div class="champ-card-desc">${esc(c.description)}</div>` : ''}
       <div class="champ-card-meta">
-        <span class="meta-chip">${c.total_races} regatas</span>
+        ${isMultiChamp(c) ? '<span class="meta-chip" style="background:#FEF3C7;color:#92400E">Multi-modalidad</span>' : `<span class="meta-chip">${c.total_races} regatas</span>`}
         ${c.total_discards > 0 ? `<span class="meta-chip">${c.total_discards} descarte(s)</span>` : ''}
       </div>
       ${top3.length ? `<div style="margin-top:10px;border-top:1px solid rgba(26,107,138,0.12);padding-top:8px">
@@ -139,6 +138,15 @@ async function loadChampionships() {
 }
 
 async function getTop3ForChamp(champ) {
+  if (isMultiChamp(champ)) {
+    try {
+      const [pRes, mRes] = await Promise.all([
+        db.from('pilots').select('id,name').eq('championship_id', champ.id).order('sort_order'),
+        db.from('multi_formats').select('*').eq('championship_id', champ.id).maybeSingle()
+      ]);
+      return multiFinalRanking(mRes.data, pRes.data || []).slice(0, 3).map(r => ({ name: r.name, net: r.total }));
+    } catch (e) { return []; }
+  }
   try {
     const [pilotsRes, racesRes, resultsRes, adjRes] = await Promise.all([
       db.from('pilots').select('id,name').eq('championship_id', champ.id),
@@ -201,10 +209,15 @@ async function openChampionship(id) {
   const dateStr = data.event_date ? new Date(data.event_date+'T00:00:00').toLocaleDateString('es-AR',{day:'2-digit',month:'long',year:'numeric'}) : '';
   document.getElementById('champ-desc').textContent = dateStr && data.description ? dateStr + ' · ' + data.description : (dateStr || data.description || '');
   showView('champ');
-  document.querySelectorAll('.tab').forEach((t,i) => t.classList.toggle('active', i===0));
-  document.querySelectorAll('.tab-panel').forEach((p,i) => p.classList.toggle('active', i===0));
   await loadChampData();
-  renderResultsTable();
+  if (isMultiChamp(data)) {
+    await setupMultiView();
+  } else {
+    setupClassicView();
+    document.querySelectorAll('#view-champ .tab').forEach(t => t.classList.toggle('active', t.dataset.tab === 'results'));
+    document.querySelectorAll('#view-champ .tab-panel').forEach(p => p.classList.toggle('active', p.id === 'tab-results'));
+    renderResultsTable();
+  }
   updateHash();
 }
 
@@ -258,12 +271,16 @@ async function saveChampionship() {
   const discards = parseInt(document.getElementById('cf-discards').value) || 0;
   const d1 = parseInt(document.getElementById('cf-d1').value) || 0;
   const d2 = parseInt(document.getElementById('cf-d2').value) || 0;
-  if (!name || !races) { showToast('Completá nombre y cantidad de regatas', 'error'); return; }
+  const formatType = document.getElementById('cf-format') ? document.getElementById('cf-format').value : 'classic';
+  if (!name) { showToast('Completá el nombre', 'error'); return; }
+  if (formatType !== 'multi' && !races) { showToast('Completá la cantidad de regatas', 'error'); return; }
   if (discards >= 1 && !d1) { showToast('Indicá desde qué regata aplica el 1er descarte', 'error'); return; }
   if (discards >= 2 && !d2) { showToast('Indicá desde qué regata aplica el 2do descarte', 'error'); return; }
 
   const eventDate = document.getElementById('cf-event-date').value || null;
-  const payload = { name, description: desc, total_races: races, total_discards: discards, discard1_from: d1, discard2_from: d2, event_date: eventDate };
+  const payload = formatType === 'multi'
+    ? { name, description: desc, total_races: races || 0, total_discards: 0, discard1_from: 0, discard2_from: 0, event_date: eventDate, format_type: 'multi' }
+    : { name, description: desc, total_races: races, total_discards: discards, discard1_from: d1, discard2_from: d2, event_date: eventDate, format_type: 'classic' };
   let error;
   if (editingChampId) {
     ({ error } = await db.from('championships').update(payload).eq('id', editingChampId));
@@ -282,7 +299,17 @@ function clearChampForm() {
   document.getElementById('cf-discards').value = '0';
   document.getElementById('cf-d2-wrap').style.display = 'none';
   document.getElementById('cf-discard-info').style.display = 'none';
+  const fmt = document.getElementById('cf-format');
+  if (fmt) { fmt.value = 'classic'; fmt.disabled = false; onChampFormatChange(); }
   editingChampId = null;
+}
+
+function onChampFormatChange() {
+  const fmt = document.getElementById('cf-format');
+  const multi = fmt && fmt.value === 'multi';
+  document.querySelectorAll('.cf-classic-only').forEach(el => el.style.display = multi ? 'none' : '');
+  const info = document.getElementById('cf-multi-info');
+  if (info) info.style.display = multi ? '' : 'none';
 }
 
 // ===== PILOTS =====
@@ -290,6 +317,7 @@ async function showPilotsModal() {
   await loadChampData();
   await populatePersonSelect();
   renderPilotsList();
+  if (isMultiChamp(currentChampData)) mRefresh();
   showModal('modal-pilots');
 }
 
@@ -376,14 +404,17 @@ async function addPilot() {
   await loadChampData();
   await populatePersonSelect();
   renderPilotsList();
+  if (isMultiChamp(currentChampData)) mRefresh();
   showToast(racesWithResults.length ? `${name} agregado con DNS en ${racesWithResults.length} regata(s)` : `${name} agregado`, 'success');
 }
 async function deletePilot(id) {
+  if (isMultiChamp(currentChampData) && !confirm('Ojo: si este participante ya está en grupos, equipos o resultados del formato multi-modalidad, sus matches quedan sin rival. ¿Seguir?')) return;
   if (!confirm('¿Eliminar este participante?')) return;
   const { error } = await db.from('pilots').delete().eq('id', id);
   if (error) { showToast('Error al eliminar', 'error'); return; }
   await loadChampData();
   renderPilotsList();
+  if (isMultiChamp(currentChampData)) mRefresh();
 }
 
 // ===== RACE LOADING =====
@@ -1338,6 +1369,8 @@ function showEditChampModal() {
   document.getElementById('cf-d1').value = c.discard1_from || '';
   document.getElementById('cf-d2').value = c.discard2_from || '';
   document.getElementById('modal-champ-title').textContent = 'Editar campeonato';
+  const fmt = document.getElementById('cf-format');
+  if (fmt) { fmt.value = isMultiChamp(c) ? 'multi' : 'classic'; fmt.disabled = true; onChampFormatChange(); }
   updateChampDiscardUI();
   editingChampId = c.id;
   showModal('modal-champ');
@@ -2479,6 +2512,13 @@ async function getAnnualSummary(annual) {
 
 // Ranking final de un campeonato — usa Medal Series si existe, si no la clasificación normal
 async function getChampFinalRanking(champ) {
+  if (isMultiChamp(champ)) {
+    const [pRes, mRes] = await Promise.all([
+      db.from('pilots').select('id,name').eq('championship_id', champ.id).order('sort_order'),
+      db.from('multi_formats').select('*').eq('championship_id', champ.id).maybeSingle()
+    ]);
+    return multiFinalRanking(mRes.data, pRes.data || []).map(r => ({ name: r.name, position: r.position }));
+  }
   const [pilotsRes, racesRes, resultsRes, adjRes, msRes] = await Promise.all([
     db.from('pilots').select('id,name').eq('championship_id', champ.id),
     db.from('races').select('*').eq('championship_id', champ.id),
@@ -2664,7 +2704,7 @@ function renderAnnualChampCardsHTML(champs, champStandings) {
       ${c.event_date ? `<div style="font-size:12px;color:var(--accent-dark);font-weight:500;margin-bottom:2px">${new Date(c.event_date+'T00:00:00').toLocaleDateString('es-AR',{day:'2-digit',month:'long',year:'numeric'})}</div>` : ''}
       ${c.description ? `<div class="champ-card-desc">${esc(c.description)}</div>` : ''}
       <div class="champ-card-meta">
-        <span class="meta-chip">${c.total_races} regatas</span>
+        ${isMultiChamp(c) ? '<span class="meta-chip" style="background:#FEF3C7;color:#92400E">Multi-modalidad</span>' : `<span class="meta-chip">${c.total_races} regatas</span>`}
         ${c.total_discards > 0 ? `<span class="meta-chip">${c.total_discards} descarte(s)</span>` : ''}
       </div>
       ${top3HTML}
@@ -2684,7 +2724,7 @@ function renderChampCardsHTML(champs) {
       ${c.event_date ? `<div style="font-size:12px;color:var(--accent-dark);font-weight:500;margin-bottom:2px">${new Date(c.event_date+'T00:00:00').toLocaleDateString('es-AR',{day:'2-digit',month:'long',year:'numeric'})}</div>` : ''}
       ${c.description ? `<div class="champ-card-desc">${esc(c.description)}</div>` : ''}
       <div class="champ-card-meta">
-        <span class="meta-chip">${c.total_races} regatas</span>
+        ${isMultiChamp(c) ? '<span class="meta-chip" style="background:#FEF3C7;color:#92400E">Multi-modalidad</span>' : `<span class="meta-chip">${c.total_races} regatas</span>`}
         ${c.total_discards > 0 ? `<span class="meta-chip">${c.total_discards} descarte(s)</span>` : ''}
       </div>
       ${currentUser ? `<div style="margin-top:10px;display:flex;justify-content:flex-end" onclick="event.stopPropagation()">
@@ -3292,7 +3332,7 @@ function updateHash() {
     const statsVisible = document.getElementById('people-tab-stats').style.display !== 'none';
     hash = statsVisible ? '#people/stats' : '#people';
   }
-  else if (active.id === 'view-champ' && currentChampId) hash = '#champ/' + currentChampId + (resultsViewMode ? '/' + resultsViewMode : '');
+  else if (active.id === 'view-champ' && currentChampId) hash = '#champ/' + currentChampId + (isMultiChamp(currentChampData) ? '/' + currentMultiTab : (resultsViewMode ? '/' + resultsViewMode : ''));
   else if (active.id === 'view-annual' && selectedAnnualId) hash = '#annual/' + selectedAnnualId;
   // Reemplazar sin agregar entrada al historial
   history.replaceState(null, '', hash || location.pathname);
@@ -3313,7 +3353,9 @@ async function restoreFromHash() {
       if (statsTab) switchPeopleTab('stats', statsTab);
     }
   } else if (type === 'champ' && parts[1]) {
+    if (parts[2] && (parts[2].startsWith('m-') || parts[2] === 'toa' || parts[2] === 'protests')) currentMultiTab = parts[2];
     await openChampionship(parts[1]);
+    if (isMultiChamp(currentChampData)) return;
     // Restaurar sub-vista (clasificación/medal) si venía
     if (parts[2] && activeMedalSeries) {
       resultsViewMode = parts[2];
@@ -3328,6 +3370,11 @@ async function restoreFromHash() {
 
 // Calcula el ranking final de un campeonato usando datos ya cargados (sin consultas)
 function computeChampRankingFromBundle(champ, bundle) {
+  if (isMultiChamp(champ)) {
+    const pilots = bundle.pilots.filter(p => p.championship_id === champ.id).sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0));
+    const row = (bundle.multi || []).find(m => m.championship_id === champ.id);
+    return multiFinalRanking(row, pilots).map(r => ({ name: r.name, position: r.position }));
+  }
   const pilots = bundle.pilots.filter(p => p.championship_id === champ.id);
   const races = bundle.races.filter(r => r.championship_id === champ.id);
   const raceIds = new Set(races.map(r => r.id));
@@ -3479,7 +3526,7 @@ function computePersonStatsFromBundle(person, bundle) {
 
 // Carga todos los datos de una vez y pre-calcula rankings (reutilizable por Fichas y Estadísticas)
 async function loadStatsBundle() {
-  const [champsRes, annualsRes, linksRes, pilotsRes, racesRes, resultsRes, adjRes, msRes] = await Promise.all([
+  const [champsRes, annualsRes, linksRes, pilotsRes, racesRes, resultsRes, adjRes, msRes, multiRes] = await Promise.all([
     db.from('championships').select('*'),
     db.from('annual_config').select('*').order('sort_order'),
     db.from('annual_championships').select('*'),
@@ -3487,7 +3534,8 @@ async function loadStatsBundle() {
     db.from('races').select('*'),
     db.from('results').select('*'),
     db.from('point_adjustments').select('*'),
-    db.from('medal_series').select('*').eq('active', true)
+    db.from('medal_series').select('*').eq('active', true),
+    db.from('multi_formats').select('*')
   ]);
 
   const bundle = {
@@ -3498,12 +3546,19 @@ async function loadStatsBundle() {
     races: racesRes.data || [],
     results: resultsRes.data || [],
     adjs: adjRes.data || [],
-    medalSeries: msRes.data || []
+    medalSeries: msRes.data || [],
+    multi: (multiRes && multiRes.data) || []
   };
 
   const raceIdsWithResults = new Set(bundle.results.map(r => r.race_id));
   const champsRun = new Set();
   bundle.races.forEach(race => { if (raceIdsWithResults.has(race.id)) champsRun.add(race.championship_id); });
+  bundle.multi.forEach(m => {
+    const champ = bundle.champs.find(c => c.id === m.championship_id);
+    if (!isMultiChamp(champ)) return;
+    const pilots = bundle.pilots.filter(p => p.championship_id === m.championship_id);
+    if (multiFinalRanking(m, pilots).length) champsRun.add(m.championship_id);
+  });
   bundle.champsRun = champsRun;
 
   bundle.rankings = {};
