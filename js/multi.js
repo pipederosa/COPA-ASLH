@@ -146,8 +146,9 @@ function mFleet(config, state, pilots) {
     return a.seed - b.seed;
   });
   const pos = {};
-  rows.forEach((r, i) => { pos[r.pid] = i + 1; });
-  return { races, rows, pos, started: races.length > 0, complete: races.length >= config.fleetRaces };
+  const totals = {};
+  rows.forEach((r, i) => { pos[r.pid] = i + 1; totals[r.pid] = r.total; });
+  return { races, rows, pos, totals, started: races.length > 0, complete: races.length >= config.fleetRaces };
 }
 
 // Tabla de un grupo / segmento del 1v1
@@ -357,7 +358,8 @@ function computeMulti(config, state, pilots) {
   const rows = pilots.map(p => {
     const r = { pilot: p, pid: p.id };
     r.fleetPos = ph.fleet && fleet.started ? fleet.pos[p.id] : null;
-    r.fleetPts = r.fleetPos ? r.fleetPos * w.fleet : 0;
+    // La flota aporta al general los puntos de sus regatas (con ajustes), no el puesto en la fase
+    r.fleetPts = r.fleetPos ? mFmt(fleet.totals[p.id] * w.fleet) : 0;
     r.rrPos = ph.rr ? (rr.complete ? rr.pos[p.id] : null) : null;
     r.rrProv = ph.rr && rr.stageBGenerated ? rr.provisionalPos[p.id] : null;
     r.rrAdj = ph.rr ? mAdjSum(state, 'rr', p.id) : 0;
@@ -537,7 +539,7 @@ function renderMultiGeneral(calc) {
       <table class="results-table">
         <thead><tr>
           <th>Pos</th><th>Participante</th>
-          ${ph.fleet ? `<th title="Puesto en la fase de flota">Flota</th><th>Pts ×${w.fleet}</th>` : ''}
+          ${ph.fleet ? `<th title="Puesto en la fase de flota">Flota</th><th title="Puntos de las regatas de flota">Pts ×${w.fleet}</th>` : ''}
           ${ph.rr ? `<th title="Puesto final del round robin">1v1</th><th>Pts ×${w.rr}</th>` : ''}
           ${ph.teams ? `<th title="Puntos de la fase de equipos">Equipos ×${w.teams}</th>` : ''}
           ${(ph.teams || ph.medal) ? '<th title="Ranking que define quién entra a la medal">Pre-medal</th>' : ''}
@@ -549,7 +551,7 @@ function renderMultiGeneral(calc) {
     </div>
     <div class="table-legend">
       Bajo puntaje: gana el que suma menos ·
-      ${ph.fleet ? `Flota = puesto en la fase ×${w.fleet} · ` : ''}
+      ${ph.fleet ? `Flota = puntos de las regatas de flota ×${w.fleet} · ` : ''}
       ${ph.rr ? `1v1 = puesto final ×${w.rr} (* provisorio) · ` : ''}
       ${ph.teams ? `Equipos = ${calc.config.teamSize}×puesto del equipo − ${Math.floor(calc.config.teamSize / 2)} · ` : ''}
       ${ph.medal ? `Medal = puesto ×${w.medal}, los ${calc.config.medalSize} que la corren quedan arriba del resto` : ''}
@@ -581,7 +583,7 @@ function renderMultiFleet(calc) {
       <td class="pts-net">${f.started || r.adj ? r.total : '—'}</td>
     </tr>`).join('');
   el.innerHTML = `${adminBar}
-    <div class="info-box" style="margin-bottom:1rem">${cfg.fleetRaces} regata(s) con todos juntos, sin descarte. Puntos = puesto de llegada; DNF/DNS/DSQ = ${n + 1}. Desempate: mejor resultado en la última regata. ${cfg.phases.rr ? 'Con este ranking se arman los grupos del 1v1.' : ''}</div>
+    <div class="info-box" style="margin-bottom:1rem">${cfg.fleetRaces} regata(s) con todos juntos, sin descarte. Puntos = puesto de llegada; DNF/DNS/DSQ = ${n + 1}. Desempate: mejor resultado en la última regata. El total de la flota suma al general ×${cfg.weights.fleet}. ${cfg.phases.rr ? 'Con este ranking se arman los grupos del 1v1.' : ''}</div>
     <div class="results-wrap"><table class="results-table">
       <thead><tr><th>Pos</th><th>Participante</th>${raceNums.map(k => `<th>R${k}</th>`).join('')}${hasAdj ? '<th title="Ajustes de puntos de la flota">ADJ</th>' : ''}<th>Total</th></tr></thead>
       <tbody>${rows}</tbody>
