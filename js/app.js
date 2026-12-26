@@ -182,7 +182,7 @@ async function getTop3ForChamp(champ) {
       let medalPos = 9999;
       if (medalRace) {
         const mr = results.find(r => r.race_id === medalRace.id && r.pilot_id === pilot.id);
-        if (mr && !PENALTIES.includes(mr.status)) medalPos = mr.position;
+        if (mr && !PENALTIES.includes(mr.status)) medalPos = effPos(mr, medalRace);
       }
       const ptsForCount = pts.map(p => ({
         race: p.race,
@@ -692,7 +692,7 @@ function computeScores() {
     if (medalRace) {
       const medalResult = allResults.find(r => r.race_id === medalRace.id && r.pilot_id === pd.pilot.id);
       if (medalResult && !PENALTIES.includes(medalResult.status)) {
-        pd.medalPos = medalResult.position;
+        pd.medalPos = effPos(medalResult, medalRace);
       } else {
         // No corrió o penalizado = cuenta como último
         pd.medalPos = 9999;
@@ -799,7 +799,7 @@ function renderNormalTableHTML(maxRaceLimit) {
           content = `<span style="font-size:11px;font-weight:600;color:#7A9AB8">Ind.</span> <span style="font-size:11px;color:${pts>=0?'#166534':'#991B1B'}">${ptsLabel}</span>`;
         }
       }
-      else content = raceData.result.position + (race.is_double ? '<sup style="font-size:9px;color:var(--accent)">×2</sup>' : '');
+      else content = effPos(raceData.result, race) + (race.is_double ? '<sup style="font-size:9px;color:var(--accent)">×2</sup>' : '');
       return `<td class="${isDiscard ? 'cell-discard' : ''}">${content}</td>`;
     }).join('');
 
@@ -866,7 +866,7 @@ function renderDetailView() {
       .sort((a, b) => {
         if (PENALTIES.includes(a.status) && !PENALTIES.includes(b.status)) return 1;
         if (!PENALTIES.includes(a.status) && PENALTIES.includes(b.status)) return -1;
-        return (a.position||99) - (b.position||99);
+        return (effPos(a, race) || 99) - (effPos(b, race) || 99);
       });
 
     const badges = [
@@ -878,8 +878,8 @@ function renderDetailView() {
     const rows = raceResults.map((res, i) => {
       const pilot = allPilots.find(p => p.id === res.pilot_id);
       const st = res.status;
-      let pts = PENALTIES.includes(st) ? `<span class="cell-${st.toLowerCase()}">${st}</span>` : res.position;
-      if (race.is_double && !PENALTIES.includes(st)) pts = `${res.position}<sup style="font-size:9px;color:var(--accent)">×2</sup>`;
+      let pts = PENALTIES.includes(st) ? `<span class="cell-${st.toLowerCase()}">${st}</span>` : effPos(res, race);
+      if (race.is_double && !PENALTIES.includes(st)) pts = `${effPos(res, race)}<sup style="font-size:9px;color:var(--accent)">×2</sup>`;
       return `<div class="detail-row">
         <div class="detail-pos">${PENALTIES.includes(st) ? '–' : i+1}</div>
         <div class="detail-name">${pilot ? esc(pilot.name) : '?'}</div>
@@ -931,7 +931,7 @@ function exportCSV() {
       if (!rData) return '-';
       const isDiscard = p.discarded.includes(race.id);
       const st = rData.result.status;
-      const val = PENALTIES.includes(st) ? st : rData.result.position;
+      const val = PENALTIES.includes(st) ? st : effPos(rData.result, race);
       return isDiscard ? `[${val}]` : val;
     });
     return [rank + 1, p.pilot.name, p.pilot.sail_number || '', ...cells, p.gross, p.net];
@@ -948,6 +948,16 @@ function exportCSV() {
 }
 
 // ===== HELPERS =====
+// Puesto efectivo de un resultado: en regatas normales es el puesto ya corregido
+// (si alguien de adelante tiene DSQ/DNF/OCS, los de atrás suben). Se guarda en "points".
+// "position" es el puesto de llegada crudo y se usa solo para rearmar el formulario de carga.
+function effPos(res, race) {
+  if (!res) return null;
+  if (PENALTIES.includes(res.status)) return null;
+  if (race && race.is_team_race) return res.position;
+  return res.points != null ? Number(res.points) : res.position;
+}
+
 function initials(name) {
   return (name || '?').split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
 }
@@ -1553,7 +1563,7 @@ function exportExcel() {
       if (!rData) return '-';
       const isDiscard = p.discarded.includes(race.id);
       const st = rData.result.status;
-      const val = PENALTIES.includes(st) ? st : rData.result.position;
+      const val = PENALTIES.includes(st) ? st : effPos(rData.result, race);
       return isDiscard ? `[${val}]` : val;
     });
     return [rank+1, p.pilot.name, p.pilot.sail_number||'', ...cells, p.gross, p.adjTotal||0, p.net];
@@ -2289,7 +2299,7 @@ function computeRankingUntilRace(raceNumberMax) {
     let medalPos = 9999;
     if (medalRace) {
       const mr = allResults.find(r => r.race_id === medalRace.id && r.pilot_id === pilot.id);
-      if (mr && !PENALTIES.includes(mr.status)) medalPos = mr.position;
+      if (mr && !PENALTIES.includes(mr.status)) medalPos = effPos(mr, medalRace);
     }
     return { pilot, net: raceNet + adjTotal, gross, medalPos };
   });
@@ -2331,7 +2341,7 @@ function computeMedalSeriesTable() {
     let lastPos = 9999;
     if (lastMedalRace) {
       const lr = allResults.find(r => r.race_id === lastMedalRace.id && r.pilot_id === pilot.id);
-      if (lr && !PENALTIES.includes(lr.status)) lastPos = lr.position;
+      if (lr && !PENALTIES.includes(lr.status)) lastPos = effPos(lr, null);
     }
 
     return { pilot, startNet: entry.startNet, medalPts, medalSum, adjMedal, total, lastPos };
@@ -2559,7 +2569,7 @@ async function getChampFinalRanking(champ) {
       let medalPos = 9999;
       if (medalRace) {
         const mr = results.find(r => r.race_id === medalRace.id && r.pilot_id === pilot.id);
-        if (mr && !PENALTIES.includes(mr.status)) medalPos = mr.position;
+        if (mr && !PENALTIES.includes(mr.status)) medalPos = effPos(mr, medalRace);
       }
       // Conteo de posiciones para desempate (regatas no descartadas)
       const ptsForCount = pts.map(p => ({
@@ -2614,7 +2624,7 @@ async function getChampFinalRanking(champ) {
     let lastPos = 9999;
     if (lastMedal) {
       const lr = results.find(r => r.race_id === lastMedal.id && r.pilot_id === pilot.id);
-      if (lr && !PENALTIES.includes(lr.status)) lastPos = lr.position;
+      if (lr && !PENALTIES.includes(lr.status)) lastPos = effPos(lr, null);
     }
     return { name: pilot.name, total: entry.startNet + medalSum + adjMedal, lastPos };
   });
@@ -3299,7 +3309,7 @@ function countPositionsForTiebreak(pilotPts, discardedIds) {
     // Para regatas por equipos o penalizaciones usamos los puntos como proxy.
     const pos = p.result && p.result.status && p.result.status !== 'normal'
       ? p.pts   // penalizados: usar sus puntos
-      : (p.result ? p.result.position : p.pts);
+      : (p.result ? effPos(p.result, p.race) : p.pts);
     if (pos != null) counts[pos] = (counts[pos] || 0) + 1;
   });
   return counts;
@@ -3408,7 +3418,7 @@ function computeChampRankingFromBundle(champ, bundle) {
       let medalPos = 9999;
       if (medalRace) {
         const mr = results.find(r => r.race_id === medalRace.id && r.pilot_id === pilot.id);
-        if (mr && !PENALTIES.includes(mr.status)) medalPos = mr.position;
+        if (mr && !PENALTIES.includes(mr.status)) medalPos = effPos(mr, medalRace);
       }
       const posCounts = countPositionsForTiebreak(pts, discarded);
       return { pilot, net: raceNet + adjTotal, gross, medalPos, posCounts };
@@ -3445,7 +3455,7 @@ function computeChampRankingFromBundle(champ, bundle) {
     let lastPos = 9999;
     if (lastMedal) {
       const lr = results.find(r => r.race_id === lastMedal.id && r.pilot_id === pilot.id);
-      if (lr && !PENALTIES.includes(lr.status)) lastPos = lr.position;
+      if (lr && !PENALTIES.includes(lr.status)) lastPos = effPos(lr, null);
     }
     return { name: pilot.name, total: entry.startNet + medalSum + adjMedal, lastPos };
   });
@@ -3497,7 +3507,7 @@ function computePersonStatsFromBundle(person, bundle) {
         const winPts = race.team_win_points != null ? Number(race.team_win_points) : 1;
         const losePts = race.team_lose_points != null ? Number(race.team_lose_points) : 3;
         if (winPts !== losePts && Number(res.points) === winPts) teamRacesWon++;
-      } else if (res.status === 'normal' && res.position === 1) {
+      } else if (res.status === 'normal' && effPos(res, race) === 1) {
         racesWon++;
       }
     });
