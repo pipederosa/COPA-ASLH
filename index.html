@@ -814,6 +814,25 @@
   </div>
 </div>
 
+<div id="modal-multi-adj" class="modal-overlay" onclick="closeModalOutside(event,'modal-multi-adj')">
+  <div class="modal modal-wide">
+    <div class="modal-header">
+      <h2 id="m-adj-title">Ajustes de puntos</h2>
+      <button class="modal-close" onclick="closeModal('modal-multi-adj')">×</button>
+    </div>
+    <div class="modal-body">
+      <div id="m-adj-note" class="info-box"></div>
+      <div class="row2">
+        <div class="field"><label>Participante</label><select id="m-adj-pilot"></select></div>
+        <div class="field"><label>Puntos (+/-)</label><input type="number" id="m-adj-points" step="0.5" placeholder="Ej: 3 o -2"></div>
+      </div>
+      <div class="field"><label>Motivo</label><input type="text" id="m-adj-reason" placeholder="Ej: Protesta resuelta por la CR"></div>
+      <button class="btn btn-accent" onclick="addMultiAdj()">+ Agregar ajuste</button>
+      <div id="m-adj-list" style="margin-top:.5rem"></div>
+    </div>
+  </div>
+</div>
+
 <!-- Toast -->
 <div id="toast" class="toast"></div>
 

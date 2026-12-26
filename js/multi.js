@@ -43,7 +43,8 @@ function multiEmptyState() {
     fleet: { races: [] },
     rr: { seeds: null, byes: [], groups: [], segments: null, matches: [] },
     teams: { teams: null, sueltos: [], races: [], fixedPts: {} },
-    medal: { qualifiers: null, results: null }
+    medal: { qualifiers: null, results: null },
+    adjustments: { fleet: [], rr: [], teams: [], medal: [] }
   };
 }
 
@@ -54,7 +55,7 @@ function multiNormalize(row) {
   cfg.weights = Object.assign({}, def.weights, cfg.weights || {});
   const st = Object.assign(multiEmptyState(), (row && row.state) || {});
   const empty = multiEmptyState();
-  ['fleet', 'rr', 'teams', 'medal'].forEach(k => { st[k] = Object.assign({}, empty[k], st[k] || {}); });
+  ['fleet', 'rr', 'teams', 'medal', 'adjustments'].forEach(k => { st[k] = Object.assign({}, empty[k], st[k] || {}); });
   return { config: cfg, state: st };
 }
 
@@ -75,6 +76,17 @@ async function saveMultiData() {
 }
 
 function mUid() { return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4); }
+
+// ---------- Ajustes de puntos por modalidad ----------
+// Cada ajuste vive en una sola fase y solo cambia los puntos de esa fase:
+//  · Flota: se suma al total de regatas de flota (puede cambiar el puesto de la flota)
+//  · Round Robin / Equipos / Medal: se suma a los puntos que esa fase aporta al general
+const M_ADJ_PHASES = { fleet: 'Flota', rr: 'Round Robin', teams: 'Equipos', medal: 'Medal Race' };
+function mFmt(v) { return Math.round(Number(v) * 10) / 10; }
+function mAdjList(state, phase) { return ((state && state.adjustments) || {})[phase] || []; }
+function mAdjSum(state, phase, pid) {
+  return mFmt(mAdjList(state, phase).filter(a => a.pid === pid).reduce((t, a) => t + Number(a.points || 0), 0));
+}
 
 // ============================================================
 //  CÁLCULO (funciones puras: sirven para la vista, las tarjetas,
@@ -123,7 +135,8 @@ function mFleet(config, state, pilots) {
   const races = (state.fleet.races || []).slice().sort((a, b) => a.num - b.num);
   const rows = pilots.map((p, idx) => {
     const per = races.map(r => (r.results && r.results[p.id]) ? r.results[p.id] : { status: 'DNS', pts: n + 1, slot: null });
-    return { pid: p.id, per, total: per.reduce((a, x) => a + x.pts, 0), seed: idx };
+    const adj = mAdjSum(state, 'fleet', p.id);
+    return { pid: p.id, per, adj, raw: per.reduce((a, x) => a + x.pts, 0), total: mFmt(per.reduce((a, x) => a + x.pts, 0) + adj), seed: idx };
   });
   rows.sort((a, b) => {
     if (a.total !== b.total) return a.total - b.total;
@@ -347,8 +360,9 @@ function computeMulti(config, state, pilots) {
     r.fleetPts = r.fleetPos ? r.fleetPos * w.fleet : 0;
     r.rrPos = ph.rr ? (rr.complete ? rr.pos[p.id] : null) : null;
     r.rrProv = ph.rr && rr.stageBGenerated ? rr.provisionalPos[p.id] : null;
-    r.rrPts = r.rrPos ? r.rrPos * w.rr : 0;
-    r.preEq = r.fleetPts + r.rrPts;
+    r.rrAdj = ph.rr ? mAdjSum(state, 'rr', p.id) : 0;
+    r.rrPts = mFmt((r.rrPos ? r.rrPos * w.rr : 0) + r.rrAdj);
+    r.preEq = mFmt(r.fleetPts + r.rrPts);
     return r;
   });
   const tieKey = (a, b) => (a.rrPos || 999) - (b.rrPos || 999) || (a.fleetPos || 999) - (b.fleetPos || 999) || seedOrder.indexOf(a.pid) - seedOrder.indexOf(b.pid);
@@ -356,10 +370,11 @@ function computeMulti(config, state, pilots) {
 
   rows.forEach(r => {
     r.teamPtsRaw = ph.teams ? teams.ptsByPilot[r.pid] : undefined;
-    r.teamPts = (r.teamPtsRaw !== undefined) ? r.teamPtsRaw * w.teams : 0;
+    r.teamAdj = ph.teams ? mAdjSum(state, 'teams', r.pid) : 0;
+    r.teamPts = mFmt(((r.teamPtsRaw !== undefined) ? r.teamPtsRaw * w.teams : 0) + r.teamAdj);
     r.teamIdx = teams.generated ? (state.teams.teams || []).findIndex(m => m.includes(r.pid)) : -1;
     r.isSuelto = teams.generated && teams.sueltos.includes(r.pid);
-    r.preMedal = r.preEq + r.teamPts;
+    r.preMedal = mFmt(r.preEq + r.teamPts);
   });
   const preMedalSorted = [...rows].sort((a, b) => a.preMedal - b.preMedal || tieKey(a, b));
   preMedalSorted.forEach((r, i) => { r.preMedalPos = i + 1; });
@@ -373,8 +388,9 @@ function computeMulti(config, state, pilots) {
     r.medalSlot = mr ? mr.slot : null;
     r.medalStatus = mr ? mr.status : null;
     r.medalRaw = mr ? mr.pts : null;
-    r.medalPts = mr ? mr.pts * w.medal : 0;
-    r.total = r.preMedal + (r.inMedal ? r.medalPts : 0);
+    r.medalAdj = (ph.medal && r.inMedal) ? mAdjSum(state, 'medal', r.pid) : 0;
+    r.medalPts = mFmt((mr ? mr.pts * w.medal : 0) + r.medalAdj);
+    r.total = mFmt(r.preMedal + (r.inMedal ? r.medalPts : 0));
   });
   let finalOrder;
   if (medalResults) {
@@ -463,6 +479,29 @@ function mPhaseStates(calc) {
   };
 }
 
+// ---------- Ajustes: piezas de interfaz ----------
+function mAdjCell(state, phase, pid) {
+  const list = mAdjList(state, phase).filter(a => a.pid === pid);
+  const v = mAdjSum(state, phase, pid);
+  if (!list.length) return '<td style="color:var(--text-light)">—</td>';
+  const tip = list.map(a => (a.points > 0 ? '+' : '') + mFmt(a.points) + ' ' + a.reason).join(' | ');
+  return `<td title="${esc(tip)}" style="cursor:help;font-weight:600;color:${v > 0 ? '#991B1B' : v < 0 ? '#166534' : 'var(--text-light)'}">${v > 0 ? '+' : ''}${v}</td>`;
+}
+
+function mAdjButton(phase) {
+  return currentUser ? `<button class="btn btn-sm" onclick="showMultiAdjModal('${phase}')">Ajustes de puntos (${M_ADJ_PHASES[phase]})</button>` : '';
+}
+
+function mAdjSection(state, phase, note) {
+  const list = mAdjList(state, phase);
+  if (!list.length) return '';
+  return `<div class="m-adj-box"><div class="m-adj-title">Ajustes de puntos · ${M_ADJ_PHASES[phase]}</div>
+    ${note ? `<div style="font-size:12px;color:var(--text-light);margin-bottom:4px">${note}</div>` : ''}
+    ${list.map(a => `<div class="m-adj-row">${mPerson(a.pid)}<span class="m-adj-reason">${esc(a.reason)}</span>
+      <strong style="color:${a.points > 0 ? '#991B1B' : '#166534'}">${a.points > 0 ? '+' : ''}${mFmt(a.points)}</strong></div>`).join('')}
+  </div>`;
+}
+
 // ---------- GENERAL ----------
 function renderMultiGeneral(calc) {
   const el = document.getElementById('m-general-container');
@@ -479,8 +518,8 @@ function renderMultiGeneral(calc) {
       <td><span class="pos-medal ${r.finalPos <= 3 ? 'pos-' + r.finalPos : ''}">${posLabel}</span></td>
       <td style="text-align:left;white-space:nowrap">${avatarHTML(r.pilot.name)}${esc(r.pilot.name)} ${teamTag}</td>
       ${ph.fleet ? `<td>${mOrd(r.fleetPos)}</td><td class="pts-gross">${r.fleetPos ? r.fleetPts : '—'}</td>` : ''}
-      ${ph.rr ? `<td>${r.rrPos ? mOrd(r.rrPos) : (r.rrProv ? `<span style="color:var(--text-light)">${r.rrProv}º*</span>` : '—')}</td><td class="pts-gross">${r.rrPos ? r.rrPts : '—'}</td>` : ''}
-      ${ph.teams ? `<td class="pts-gross">${r.teamPtsRaw !== undefined ? r.teamPts : '—'}</td>` : ''}
+      ${ph.rr ? `<td>${r.rrPos ? mOrd(r.rrPos) : (r.rrProv ? `<span style="color:var(--text-light)">${r.rrProv}º*</span>` : '—')}</td><td class="pts-gross">${r.rrPos || r.rrAdj ? r.rrPts : '—'}</td>` : ''}
+      ${ph.teams ? `<td class="pts-gross">${r.teamPtsRaw !== undefined || r.teamAdj ? r.teamPts : '—'}</td>` : ''}
       ${(ph.teams || ph.medal) ? `<td style="font-weight:500">${r.preMedal}</td>` : ''}
       ${ph.medal ? `<td>${medalCell}</td>` : ''}
       <td class="pts-net">${r.total}</td>
@@ -525,7 +564,9 @@ function renderMultiFleet(calc) {
   const raceNums = Array.from({ length: cfg.fleetRaces }, (_, i) => i + 1);
   const adminBar = currentUser ? `<div class="m-admin-bar">
       ${raceNums.map(k => `<button class="btn btn-sm ${f.races.find(r => r.num === k) ? '' : 'btn-accent'}" onclick="showMultiRaceModal('fleet',${k})">${f.races.find(r => r.num === k) ? 'Editar' : 'Cargar'} regata ${k}</button>`).join('')}
+      ${mAdjButton('fleet')}
     </div>` : '';
+  const hasAdj = mAdjList(calc.state, 'fleet').length > 0;
   if (!allPilots.length) { el.innerHTML = '<div class="empty-state"><p>Agregá participantes.</p></div>'; return; }
   const rows = f.rows.map((r, i) => `<tr>
       <td><span class="pos-medal">${i + 1}º</span></td>
@@ -536,14 +577,16 @@ function renderMultiFleet(calc) {
         const x = r.per[idx];
         return `<td>${x.status ? `<span class="m-pen">${x.status}<sup>${x.pts}</sup></span>` : x.pts}</td>`;
       }).join('')}
-      <td class="pts-net">${f.started ? r.total : '—'}</td>
+      ${hasAdj ? mAdjCell(calc.state, 'fleet', r.pid) : ''}
+      <td class="pts-net">${f.started || r.adj ? r.total : '—'}</td>
     </tr>`).join('');
   el.innerHTML = `${adminBar}
     <div class="info-box" style="margin-bottom:1rem">${cfg.fleetRaces} regata(s) con todos juntos, sin descarte. Puntos = puesto de llegada; DNF/DNS/DSQ = ${n + 1}. Desempate: mejor resultado en la última regata. ${cfg.phases.rr ? 'Con este ranking se arman los grupos del 1v1.' : ''}</div>
     <div class="results-wrap"><table class="results-table">
-      <thead><tr><th>Pos</th><th>Participante</th>${raceNums.map(k => `<th>R${k}</th>`).join('')}<th>Total</th></tr></thead>
+      <thead><tr><th>Pos</th><th>Participante</th>${raceNums.map(k => `<th>R${k}</th>`).join('')}${hasAdj ? '<th title="Ajustes de puntos de la flota">ADJ</th>' : ''}<th>Total</th></tr></thead>
       <tbody>${rows}</tbody>
-    </table></div>`;
+    </table></div>
+    ${mAdjSection(calc.state, 'fleet', 'Se suman al total de la flota, así que pueden cambiar el puesto en la fase.')}`;
 }
 
 // ---------- ROUND ROBIN ----------
@@ -606,12 +649,13 @@ function renderMultiRR(calc) {
     admin = `<div class="m-admin-bar">
       <button class="btn btn-sm ${rr.stageAGenerated ? '' : 'btn-accent'}" onclick="mGenerateGroups()">${rr.stageAGenerated ? 'Regenerar grupos' : 'Armar grupos'}</button>
       <button class="btn btn-sm ${rr.stageAComplete && !rr.stageBGenerated ? 'btn-accent' : ''}" onclick="mGenerateSegments()" ${rr.stageAGenerated ? '' : 'disabled'}>${rr.stageBGenerated ? 'Regenerar segmentos' : 'Armar segmentos'}</button>
+      ${mAdjButton('rr')}
       <span style="font-size:12px;color:var(--text-light)">Tocá el nombre del ganador en cada match para cargarlo.</span>
     </div>`;
   }
 
   if (!rr.stageAGenerated) {
-    el.innerHTML = admin + `<div class="empty-state"><p>Los grupos todavía no se armaron.${cfg.phases.fleet ? ' Se arman con el ranking de la Flota.' : ''}</p></div>`;
+    el.innerHTML = admin + `<div class="empty-state"><p>Los grupos todavía no se armaron.${cfg.phases.fleet ? ' Se arman con el ranking de la Flota.' : ''}</p></div>` + mAdjSection(calc.state, 'rr', 'Se suman a los puntos que el 1v1 aporta al general. No cambian victorias ni el orden del 1v1.');
     return;
   }
 
@@ -685,17 +729,18 @@ function renderMultiRR(calc) {
   if (rr.stageBGenerated) {
     const w = cfg.weights.rr;
     final = `<h3 class="m-h3">Orden del 1v1 ${rr.complete ? '' : '<span style="font-size:13px;color:var(--text-light);font-weight:400">(provisorio)</span>'}</h3>
-      <div class="results-wrap"><table class="results-table"><thead><tr><th>Pos</th><th>Participante</th><th>Segmento</th><th>Victorias</th><th>Pts al general (×${w})</th></tr></thead><tbody>
+      <div class="results-wrap"><table class="results-table"><thead><tr><th>Pos</th><th>Participante</th><th>Segmento</th><th>Victorias</th><th>Pts (×${w})</th><th title="Ajustes de puntos del round robin">ADJ</th><th>Pts al general</th></tr></thead><tbody>
       ${Object.keys(rr.provisionalPos).sort((a, b) => rr.provisionalPos[a] - rr.provisionalPos[b]).map(pid => {
         const s = rr.segOf[pid];
         const g = rr.groups.find(x => x.ids.includes(pid));
         const totW = (g ? g.st.wins[pid] : 0) + (s ? s.st.wins[pid] : 0);
-        return `<tr><td>${rr.provisionalPos[pid]}º</td><td style="text-align:left">${mPerson(pid)}</td><td><span class="badge" style="background:${s.color}22;color:${s.color}">${s.label}</span></td><td>${totW}</td><td class="pts-net">${rr.provisionalPos[pid] * w}</td></tr>`;
+        return `<tr><td>${rr.provisionalPos[pid]}º</td><td style="text-align:left">${mPerson(pid)}</td><td><span class="badge" style="background:${s.color}22;color:${s.color}">${s.label}</span></td><td>${totW}</td><td class="pts-gross">${rr.provisionalPos[pid] * w}</td>${mAdjCell(calc.state, 'rr', pid)}<td class="pts-net">${mFmt(rr.provisionalPos[pid] * w + mAdjSum(calc.state, 'rr', pid))}</td></tr>`;
       }).join('')}
       </tbody></table></div>`;
   }
 
-  el.innerHTML = admin + stepper + toolbar + personPanel + body + final;
+  el.innerHTML = admin + stepper + toolbar + personPanel + body + final +
+    mAdjSection(calc.state, 'rr', 'Se suman a los puntos que el 1v1 aporta al general. No cambian victorias ni el orden del 1v1.');
 }
 
 // ---------- EQUIPOS ----------
@@ -707,11 +752,12 @@ function renderMultiTeams(calc) {
     admin = `<div class="m-admin-bar">
       <button class="btn btn-sm ${t.generated ? '' : 'btn-accent'}" onclick="mGenerateTeams()">${t.generated ? 'Rearmar equipos' : 'Armar equipos'}</button>
       ${t.generated && t.sueltos.length && cfg.sueltoMode === 'fijo' ? `<button class="btn btn-sm" onclick="mSetFixedPts()">Puntos del suelto</button>` : ''}
+      ${mAdjButton('teams')}
     </div>`;
   }
   if (!t.generated) {
     const n = allPilots.length, T = Math.floor(n / cfg.teamSize), s = n - T * cfg.teamSize;
-    el.innerHTML = admin + `<div class="empty-state"><p>Los equipos todavía no se armaron. Con ${n} participantes quedan ${T} equipos de ${cfg.teamSize}${s ? ` y ${s} suelto(s)` : ''}.<br>Se arman en serpiente con el ranking ${cfg.phases.rr ? 'Flota + 1v1' : 'previo'}.</p></div>`;
+    el.innerHTML = admin + `<div class="empty-state"><p>Los equipos todavía no se armaron. Con ${n} participantes quedan ${T} equipos de ${cfg.teamSize}${s ? ` y ${s} suelto(s)` : ''}.<br>Se arman en serpiente con el ranking ${cfg.phases.rr ? 'Flota + 1v1' : 'previo'}.</p></div>` + mAdjSection(calc.state, 'teams', 'Se suman a los puntos de la fase de equipos de cada participante.');
     return;
   }
   const teamsArr = calc.state.teams.teams;
@@ -774,12 +820,35 @@ function renderMultiTeams(calc) {
   el.innerHTML = admin + `
     <div class="info-box" style="margin-bottom:1rem">Equipos de ${cfg.teamSize} armados en serpiente con el ranking ${cfg.phases.rr ? 'Flota + 1v1' : 'previo'}. ${cfg.teamLegs === 2 ? 'Ida y vuelta' : 'Solo ida'}: cada regata enfrenta a 2 equipos y gana el que suma menos con los puestos de sus barcos. Puesto del equipo por victorias (desempate: enfrentamientos directos y suma total). Puntos al general: ${cfg.teamSize}×puesto − ${Math.floor(cfg.teamSize / 2)}.</div>
     <div class="m-grid">${cards}${sueltoCards}</div>
+    ${mTeamsPointsTable(calc)}
     <div class="m-toolbar" style="margin-top:1.25rem">
       <h3 class="m-h3" style="margin:0">Fixture</h3>
       <div class="field" style="margin:0;min-width:220px;margin-left:auto"><select onchange="multiFilter.teams=this.value;mRefresh()"><option value="">Ver las regatas de… (todos)</option>${opts}</select></div>
     </div>
     ${personPanel}
     <div class="m-card"><div class="m-card-body">${fixture}</div></div>`;
+}
+
+function mTeamsPointsTable(calc) {
+  const t = calc.teams, w = calc.config.weights.teams;
+  const hasAdj = mAdjList(calc.state, 'teams').length > 0;
+  if (!t.played && !hasAdj) return '';
+  const teamsArr = calc.state.teams.teams || [];
+  const ids = [...teamsArr.flat(), ...t.sueltos];
+  const rows = ids.map(pid => {
+    const ti = teamsArr.findIndex(m => m.includes(pid));
+    const raw = t.ptsByPilot[pid];
+    const adj = mAdjSum(calc.state, 'teams', pid);
+    const tot = mFmt((raw !== undefined ? raw * w : 0) + adj);
+    return { pid, ti, raw, tot };
+  }).sort((a, b) => a.tot - b.tot);
+  return `<h3 class="m-h3">Puntos de la fase por participante</h3>
+    <div class="results-wrap"><table class="results-table"><thead><tr><th>Participante</th><th>Equipo</th><th>Pts equipo (×${w})</th><th title="Ajustes de puntos de la fase de equipos">ADJ</th><th>Pts al general</th></tr></thead><tbody>
+    ${rows.map(r => `<tr><td style="text-align:left">${mPerson(r.pid)}</td>
+      <td>${r.ti >= 0 ? `<span class="m-team-pill" style="background:${MULTI_TEAM_COLORS[r.ti % MULTI_TEAM_COLORS.length]}">E${r.ti + 1}</span>` : '<span class="badge">Suelto</span>'}</td>
+      <td class="pts-gross">${r.raw !== undefined ? mFmt(r.raw * w) : '—'}</td>${mAdjCell(calc.state, 'teams', r.pid)}<td class="pts-net">${r.tot}</td></tr>`).join('')}
+    </tbody></table></div>
+    ${mAdjSection(calc.state, 'teams', 'Se suman a los puntos de la fase de equipos de cada participante. No cambian el puesto de los equipos.')}`;
 }
 
 // ---------- MEDAL ----------
@@ -791,17 +860,19 @@ function renderMultiMedal(calc) {
   const admin = currentUser ? `<div class="m-admin-bar">
       <button class="btn btn-sm btn-accent" onclick="showMultiRaceModal('medal',1)">${calc.medalDone ? 'Editar' : 'Cargar'} medal race</button>
       ${calc.state.medal.qualifiers ? '<button class="btn btn-sm" onclick="mResetMedal()">Recalcular clasificados</button>' : ''}
+      ${mAdjButton('medal')}
     </div>` : '';
   el.innerHTML = admin + `
     <div class="info-box" style="margin-bottom:1rem">Entran los ${cfg.medalSize} mejores del ranking pre-medal. Una regata, puntaje ×${cfg.weights.medal}, no se descarta. Los que la corren quedan siempre arriba de los que no. Desempate: mejor puesto en la medal.
       ${calc.state.medal.qualifiers ? '' : '<br><strong>Clasificados provisorios</strong>: se congelan al cargar la medal race.'}</div>
     <div class="results-wrap"><table class="results-table">
-      <thead><tr><th>${calc.medalDone ? 'Final' : 'Clasif.'}</th><th>Participante</th><th>Pre-medal</th><th>Medal</th><th>Pts ×${cfg.weights.medal}</th><th>Total</th></tr></thead>
+      <thead><tr><th>${calc.medalDone ? 'Final' : 'Clasif.'}</th><th>Participante</th><th>Pre-medal</th><th>Medal</th><th>Pts ×${cfg.weights.medal}</th><th title="Ajustes de puntos de la medal">ADJ</th><th>Total</th></tr></thead>
       <tbody>${rows.map(r => `<tr><td><span class="pos-medal ${calc.medalDone && r.finalPos <= 3 ? 'pos-' + r.finalPos : ''}">${calc.medalDone ? r.finalPos + 'º' : r.preMedalPos + 'º'}</span></td>
         <td style="text-align:left">${mPerson(r.pid)}</td><td>${r.preMedal}</td>
         <td>${r.medalStatus ? `<span class="m-pen">${r.medalStatus}<sup>${r.medalRaw}</sup></span>` : (r.medalSlot ? r.medalSlot + 'º' : '—')}</td>
-        <td class="pts-gross">${calc.medalDone ? r.medalPts : '—'}</td><td class="pts-net">${r.total}</td></tr>`).join('')}</tbody>
+        <td class="pts-gross">${calc.medalDone ? mFmt(r.medalRaw * cfg.weights.medal) : '—'}</td>${mAdjCell(calc.state, 'medal', r.pid)}<td class="pts-net">${r.total}</td></tr>`).join('')}</tbody>
     </table></div>
+    ${mAdjSection(calc.state, 'medal', 'Se suman a los puntos de la medal race. Solo aplican a quienes corren la medal.')}
     ${qual.length < allPilots.length ? `<div class="table-legend">No clasificaron: ${calc.rows.filter(r => !r.inMedal).sort((a, b) => a.preMedalPos - b.preMedalPos).map(r => esc(r.pilot.name)).join(', ')}</div>` : ''}`;
 }
 
@@ -1181,4 +1252,59 @@ async function saveMultiConfig() {
   c.sueltoPick = document.getElementById('mc-suelto-pick').value;
   c.sueltoManual = [...document.querySelectorAll('#mc-suelto-list input:checked')].map(i => i.value);
   if (await saveMultiData()) { closeModal('modal-multi-config'); showToast('Formato guardado', 'success'); mRefresh(); }
+}
+
+// ---------- Modal de ajustes por modalidad ----------
+let multiAdjPhase = null;
+
+function showMultiAdjModal(phase) {
+  multiAdjPhase = phase;
+  const calc = mCalc();
+  const ids = phase === 'medal' ? calc.qualifiers : allPilots.map(p => p.id);
+  document.getElementById('m-adj-title').textContent = 'Ajustes de puntos · ' + M_ADJ_PHASES[phase];
+  const notes = {
+    fleet: 'Se suman al total de las regatas de flota (pueden cambiar el puesto en la flota). No tocan los puntos de las otras fases.',
+    rr: 'Se suman a los puntos que el 1v1 aporta al general. No cambian victorias, segmentos ni el orden del 1v1.',
+    teams: 'Se suman a los puntos de la fase de equipos del participante. No cambian el puesto de los equipos.',
+    medal: 'Se suman a los puntos de la medal race. Solo para quienes corren la medal.'
+  };
+  document.getElementById('m-adj-note').textContent = notes[phase] + ' Positivo = penalización, negativo = beneficio.';
+  document.getElementById('m-adj-pilot').innerHTML = ids.length
+    ? [...ids].sort((a, b) => mName(a).localeCompare(mName(b))).map(id => `<option value="${id}">${esc(mName(id))}</option>`).join('')
+    : '<option value="">(todavía no hay clasificados a la medal)</option>';
+  document.getElementById('m-adj-points').value = '';
+  document.getElementById('m-adj-reason').value = '';
+  renderMultiAdjList();
+  showModal('modal-multi-adj');
+}
+
+function renderMultiAdjList() {
+  const list = mAdjList(multiData.state, multiAdjPhase);
+  document.getElementById('m-adj-list').innerHTML = list.length
+    ? list.map(a => `<div class="m-adj-row">${mPerson(a.pid)}<span class="m-adj-reason">${esc(a.reason)}</span>
+        <strong style="color:${a.points > 0 ? '#991B1B' : '#166534'}">${a.points > 0 ? '+' : ''}${mFmt(a.points)}</strong>
+        <button class="btn btn-sm btn-danger" onclick="deleteMultiAdj('${a.id}')">×</button></div>`).join('')
+    : '<div style="font-size:13px;color:var(--text-light)">Sin ajustes en esta fase.</div>';
+}
+
+async function addMultiAdj() {
+  const pid = document.getElementById('m-adj-pilot').value;
+  const points = parseFloat(document.getElementById('m-adj-points').value);
+  const reason = document.getElementById('m-adj-reason').value.trim();
+  if (!pid || isNaN(points) || points === 0 || !reason) { showToast('Completá participante, puntos (distintos de 0) y motivo', 'error'); return; }
+  const adj = multiData.state.adjustments;
+  adj[multiAdjPhase] = adj[multiAdjPhase] || [];
+  adj[multiAdjPhase].push({ id: mUid(), pid, points, reason, created_at: new Date().toISOString() });
+  if (await saveMultiData()) {
+    document.getElementById('m-adj-points').value = '';
+    document.getElementById('m-adj-reason').value = '';
+    renderMultiAdjList(); mRefresh(); showToast('Ajuste guardado', 'success');
+  }
+}
+
+async function deleteMultiAdj(id) {
+  if (!confirm('¿Eliminar este ajuste?')) return;
+  const adj = multiData.state.adjustments;
+  adj[multiAdjPhase] = (adj[multiAdjPhase] || []).filter(a => a.id !== id);
+  if (await saveMultiData()) { renderMultiAdjList(); mRefresh(); showToast('Ajuste eliminado', 'success'); }
 }

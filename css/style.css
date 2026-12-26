@@ -695,3 +695,10 @@ td[title]:hover { outline: 1px dashed rgba(184,112,0,0.3); }
   .m-stepper { flex-direction: column; align-items: stretch; }
   .m-step-line { display: none; }
 }
+
+/* Ajustes de puntos por modalidad */
+.m-adj-box { background: var(--white); border: 1px solid var(--border); border-left: 3px solid #B07A17; border-radius: 0; padding: .6rem .9rem; margin-top: 1rem; }
+.m-adj-title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: #B07A17; margin-bottom: 4px; }
+.m-adj-row { display: flex; align-items: center; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.m-adj-row:last-child { border-bottom: none; }
+.m-adj-reason { flex: 1; color: var(--text-mid); }
